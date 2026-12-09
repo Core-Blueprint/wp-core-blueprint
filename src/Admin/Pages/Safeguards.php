@@ -315,9 +315,17 @@ final class Safeguards extends PageBase {
 		$privileged_access_mode  = \CoreBlueprint\Core\Permissions\PrivilegedAccessPolicy::enforcement_mode();
 		$privileged_review_users = [];
 		$approved_privileged_count = 0;
+		$privileged_inventory_complete = false;
+		$privileged_inventory_discrepancies = 0;
 		if ( $can_manage_privileged && class_exists( '\CoreBlueprint\Core\Permissions\PrivilegedAccessRegistry' ) ) {
-			$privileged_review_users     = \CoreBlueprint\Core\Permissions\PrivilegedAccessRegistry::review_snapshot();
-			$approved_privileged_count = \CoreBlueprint\Core\Permissions\PrivilegedAccessRegistry::approved_count();
+			$review_complete = false;
+			$approved_complete = false;
+			$privileged_review_users = \CoreBlueprint\Core\Permissions\PrivilegedAccessRegistry::review_snapshot( $review_complete );
+			$approved_privileged_count = \CoreBlueprint\Core\Permissions\PrivilegedAccessRegistry::approved_count( $approved_complete );
+			$inventory = \CoreBlueprint\Core\Permissions\PrivilegedAccessGuard::inventory_status();
+			$privileged_inventory_complete = $review_complete && $approved_complete && $inventory['complete']
+				&& $inventory['checked_at'] >= time() - 20 * MINUTE_IN_SECONDS;
+			$privileged_inventory_discrepancies = $inventory['discrepancies'];
 		}
 
 		ob_start();

@@ -207,15 +207,9 @@ final class PrivilegedAccessRegistry {
 	 *
 	 * @return array<int,array<string,mixed>>
 	 */
-	public static function review_snapshot(): array {
-		$users = get_users( [
-			'meta_key' => self::META_REVIEW, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
-			'orderby'  => 'registered',
-			'order'    => 'DESC',
-		] );
-
+	public static function review_snapshot( ?bool &$complete = null ): array {
 		$rows = [];
-		foreach ( $users as $user ) {
+		foreach ( PrivilegedIdentityInventory::users_with_meta( self::META_REVIEW, $complete ) as $user ) {
 			if ( ! ( $user instanceof \WP_User ) ) {
 				continue;
 			}
@@ -238,13 +232,17 @@ final class PrivilegedAccessRegistry {
 				'critical_caps' => array_values( (array) ( $state['critical_caps'] ?? PrivilegedAccessPolicy::critical_capabilities_for_user( $user ) ) ),
 			];
 		}
+		usort( $rows, static function ( array $left, array $right ): int {
+			$registered = strcmp( (string) $right['user']->user_registered, (string) $left['user']->user_registered );
+			return 0 !== $registered ? $registered : (int) $right['user']->ID <=> (int) $left['user']->ID;
+		} );
 		return $rows;
 	}
 
 	/** Number of currently valid approved privileged users. */
-	public static function approved_count(): int {
+	public static function approved_count( ?bool &$complete = null ): int {
 		$count = 0;
-		foreach ( get_users() as $user ) {
+		foreach ( PrivilegedIdentityInventory::users_with_meta( self::META_APPROVAL, $complete ) as $user ) {
 			if ( $user instanceof \WP_User && PrivilegedAccessPolicy::is_privileged( $user ) && self::is_approved( $user ) ) {
 				$count++;
 			}
@@ -253,11 +251,10 @@ final class PrivilegedAccessRegistry {
 	}
 
 	/** @return int[] IDs of CB Operators with a valid approval for their exact current state. */
-	public static function approved_operator_ids(): array {
+	public static function approved_operator_ids( ?bool &$complete = null ): array {
 		$approved = [];
-		foreach ( Roles::operator_ids() as $user_id ) {
-			$user = get_userdata( $user_id );
-			if ( $user instanceof \WP_User && self::is_approved( $user ) ) {
+		foreach ( PrivilegedIdentityInventory::users_with_meta( self::META_APPROVAL, $complete ) as $user ) {
+			if ( PrivilegedAccessGuard::is_trusted_operator( $user ) ) {
 				$approved[] = (int) $user->ID;
 			}
 		}
@@ -266,8 +263,8 @@ final class PrivilegedAccessRegistry {
 	}
 
 	/** Number of CB Operators currently able to act as browser trust authority. */
-	public static function approved_operator_count(): int {
-		return count( self::approved_operator_ids() );
+	public static function approved_operator_count( ?bool &$complete = null ): int {
+		return count( self::approved_operator_ids( $complete ) );
 	}
 
 	/** @param array<string,mixed> $record */

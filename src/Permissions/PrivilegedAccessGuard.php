@@ -36,6 +36,8 @@ final class PrivilegedAccessGuard {
 	private const SWEEP_INTERVAL  = 10 * MINUTE_IN_SECONDS;
 	private const CRON_HOOK       = 'cb_core_privileged_guard_cron_sweep';
 	private const CRON_SCHEDULE   = 'cb_core_every_ten_minutes';
+	private const INVENTORY_OPTION = 'cb_core_privileged_inventory_state';
+	private const SWEEP_BATCHES = 5;
 
 	/** Minimal capabilities retained while Enforce approval restricts a user. */
 	private const RESTRICTED_ALLOW = [ 'read', 'exist', 'level_0' ];
@@ -254,17 +256,25 @@ final class PrivilegedAccessGuard {
 	}
 
 	public static function cron_sweep(): void {
-		self::reconcile_all( 'runtime_reconciliation', 'cron_sweep' );
-		RolePolicySchema::inspect( true, 'cron_sweep' );
+		self::scheduled_sweep( 'cron_sweep' );
 	}
 
 	public static function periodic_sweep(): void {
-		if ( get_transient( self::SWEEP_TRANSIENT ) ) {
+		self::scheduled_sweep( 'periodic_sweep' );
+	}
+
+	/** Cron and admin traffic share the existing throttle and a resume cursor. */
+	private static function scheduled_sweep( string $source ): void {
+		if ( get_transient( self::SWEEP_TRANSIENT ) || self::$reconciling || self::$suspended > 0 || ! get_option( self::BOOTSTRAP_OPTION, false ) ) {
 			return;
 		}
 		set_transient( self::SWEEP_TRANSIENT, 1, self::SWEEP_INTERVAL );
-		self::reconcile_all( 'runtime_reconciliation', 'periodic_sweep' );
-		RolePolicySchema::inspect( true, 'periodic_sweep' );
+		$state = self::inventory_status();
+		if ( $state['complete'] ) {
+			$state = self::empty_inventory_state();
+		}
+		self::scan_inventory( $state, self::SWEEP_BATCHES, 'runtime_reconciliation', $source );
+		RolePolicySchema::inspect( true, $source );
 	}
 
 	/** Whether this exact current identity is a signed, approved CB Operator. */
@@ -309,14 +319,107 @@ final class PrivilegedAccessGuard {
 
 	/** @return int number of identities newly/updated into pending review */
 	public static function reconcile_all( string $reason, string $source ): int {
-		if ( self::$reconciling || ! get_option( self::BOOTSTRAP_OPTION, false ) ) {
+		if ( self::$reconciling || self::$suspended > 0 || ! get_option( self::BOOTSTRAP_OPTION, false ) ) {
 			return 0;
 		}
+		// Explicit lifecycle and role-policy reconciliation retains its existing
+		// synchronous contract. Periodic sweeps are separately time-sliced.
+		return self::scan_inventory( self::empty_inventory_state(), null, $reason, $source );
+	}
+
+	private static function empty_inventory_state(): array {
+		return [ 'cursor' => 0, 'discrepancies' => 0, 'complete' => false, 'checked_at' => 0 ];
+	}
+
+	/** A complete status describes the last completed traversal, not live proof. */
+	public static function inventory_status(): array {
+		$state = get_option( self::INVENTORY_OPTION, [] );
+		if ( ! is_array( $state ) ) {
+			return self::empty_inventory_state();
+		}
+		return [
+			'cursor'        => max( 0, (int) ( $state['cursor'] ?? 0 ) ),
+			'discrepancies' => max( 0, (int) ( $state['discrepancies'] ?? 0 ) ),
+			'complete'      => true === ( $state['complete'] ?? false ),
+			'checked_at'    => max( 0, (int) ( $state['checked_at'] ?? 0 ) ),
+		];
+	}
+
+	private static function store_inventory_state( array $state ): bool {
+		update_option( self::INVENTORY_OPTION, $state, false );
+		return self::inventory_status() === $state;
+	}
+
+	private static function scan_inventory( array $state, ?int $max_pages, string $reason, string $source ): int {
+		$state['complete'] = false;
+		$state['checked_at'] = 0;
+		if ( ! self::store_inventory_state( $state ) ) {
+			AuditLog::log( 'permissions.privileged_inventory_incomplete', 'warning', [ 'source' => $source, 'reason' => 'state_write_failed' ] );
+			// Status persistence is observational; it must not prevent quarantine.
+		}
+
 		$count = 0;
-		foreach ( get_users() as $user ) {
-			if ( $user instanceof \WP_User && self::reconcile_user( (int) $user->ID, $reason, $source ) ) {
-				$count++;
+		$pages = 0;
+		$failed = false;
+		while ( null === $max_pages || $pages < $max_pages ) {
+			$ids = PrivilegedIdentityInventory::page( $state['cursor'] );
+			if ( null === $ids ) {
+				$failed = true;
+				break;
 			}
+			$users = PrivilegedIdentityInventory::users( $ids );
+			if ( null === $users ) {
+				$failed = true;
+				break;
+			}
+			$privileged = [];
+			foreach ( $users as $user ) {
+				if ( PrivilegedAccessPolicy::is_privileged( $user ) ) {
+					$privileged[] = (int) $user->ID;
+				}
+			}
+
+			$missing = PrivilegedIdentityInventory::missing_from_user_query( $privileged );
+			// Discovery and quarantine do not depend on the comparison succeeding.
+			foreach ( $ids as $id ) {
+				$identity_reason = is_array( $missing ) && in_array( $id, $missing, true )
+					? 'privileged_identity_query_discrepancy'
+					: $reason;
+				if ( self::reconcile_user( $id, $identity_reason, $source ) ) {
+					$count++;
+				}
+			}
+			if ( null === $missing ) {
+				$failed = true;
+				break;
+			}
+			if ( [] !== $missing ) {
+				$state['discrepancies'] += count( $missing );
+				// A discrepancy is an observation, not proof of malicious intent.
+				// Existing approvals are not revoked solely for query omission.
+				AuditLog::log( 'permissions.privileged_inventory_discrepancy', 'warning', [
+					'user_ids' => $missing,
+					'source'   => $source,
+				] );
+			}
+			$pages++;
+			if ( [] !== $ids ) {
+				$state['cursor'] = (int) end( $ids );
+			}
+			if ( count( $ids ) < PrivilegedIdentityInventory::BATCH_SIZE ) {
+				$state['complete'] = true;
+				$state['checked_at'] = time();
+				$state['cursor'] = 0;
+				break;
+			}
+		}
+
+		$stored = self::store_inventory_state( $state );
+		if ( $failed || ! $stored ) {
+			AuditLog::log( 'permissions.privileged_inventory_incomplete', 'warning', [
+				'source' => $source,
+				'reason' => $failed ? 'inventory_read_failed' : 'state_write_failed',
+			] );
 		}
 		return $count;
 	}
@@ -331,8 +434,9 @@ final class PrivilegedAccessGuard {
 			return;
 		}
 
-		$approved_operators = PrivilegedAccessRegistry::approved_operator_count();
-		if ( 0 === $approved_operators ) {
+		$operator_inventory_complete = false;
+		$approved_operators = PrivilegedAccessRegistry::approved_operator_count( $operator_inventory_complete );
+		if ( $operator_inventory_complete && 0 === $approved_operators ) {
 			echo '<div class="notice notice-error"><p><strong>';
 			esc_html_e( 'Core Blueprint: privileged access recovery required.', 'core-blueprint' );
 			echo '</strong> ';

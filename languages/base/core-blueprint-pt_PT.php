@@ -3368,5 +3368,8 @@ Introduza novamente a sua palavra-passe do WordPress para continuar.',
     'KPIs' => 'KPIs',
     'Metric' => 'Métrica',
     'Paragraph' => 'Parágrafo',
+    'Permissions: privileged inventory discrepancy' => 'Permissões: discrepância no inventário de contas privilegiadas',
+    'Permissions: privileged inventory incomplete' => 'Permissões: inventário de contas privilegiadas incompleto',
+    'Privileged identities missing from the WordPress user query: %d' => 'Contas privilegiadas ausentes na consulta de utilizadores do WordPress: %d',
   ),
 );

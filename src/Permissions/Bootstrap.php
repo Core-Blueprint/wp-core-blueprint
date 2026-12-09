@@ -94,6 +94,8 @@ final class Bootstrap {
 		$labels['permissions.privileged.user.review.required'] = __( 'Permissions: privileged user requires review', 'core-blueprint' );
 		$labels['permissions.privileged.access.mode.changed'] = __( 'Permissions: privileged access mode changed', 'core-blueprint' );
 		$labels['permissions.privileged.user.approved']    = __( 'Permissions: privileged user approved', 'core-blueprint' );
+		$labels['permissions.privileged.inventory.discrepancy'] = __( 'Permissions: privileged inventory discrepancy', 'core-blueprint' );
+		$labels['permissions.privileged.inventory.incomplete'] = __( 'Permissions: privileged inventory incomplete', 'core-blueprint' );
 		$labels['permissions.privileged.guard.bootstrapped']= __( 'Permissions: privileged access guard bootstrapped', 'core-blueprint' );
 		$labels['permissions.trust.schema.migrated']          = __( 'Permissions: trust schema migrated', 'core-blueprint' );
 		$labels['permissions.trust.schema.migration.failed'] = __( 'Permissions: trust schema migration failed', 'core-blueprint' );

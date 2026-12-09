@@ -247,13 +247,31 @@ defined( 'ABSPATH' ) || exit;
 			<?php endif; ?>
 
 			<?php $review_count = count( $privileged_review_users ); ?>
+			<?php if ( ! $privileged_inventory_complete ) : ?>
+				<p class="description" role="status"><?php esc_html_e( 'Scan incomplete', 'core-blueprint' ); ?></p>
+			<?php endif; ?>
+			<?php if ( $privileged_inventory_discrepancies > 0 ) : ?>
+				<p class="description" role="status">
+					<?php
+					echo esc_html( sprintf(
+						/* translators: %d: number of privileged identities omitted by the WordPress user query in the inventory. */
+						__( 'Privileged identities missing from the WordPress user query: %d', 'core-blueprint' ),
+						$privileged_inventory_discrepancies
+					) );
+					?>
+				</p>
+			<?php endif; ?>
 
 			<?php if ( empty( $privileged_review_users ) ) : ?>
 				<div class="cb-core-privileged-access__clear" aria-live="polite">
 					<?php
 					// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped - StateBadge::render() returns escape-clean HTML.
 					// phpcs:disable WordPress.Security.EscapeOutput.OutputNotEscaped -- Core Blueprint UI renderer owns context-specific escaping for its complete public payload.
-					echo \CoreBlueprint\Core\UI\StateBadge::render( __( 'All clear', 'core-blueprint' ), [ 'variant' => \CoreBlueprint\Core\UI\StateBadge::SUCCESS ] );
+					if ( $privileged_inventory_complete && 0 === $privileged_inventory_discrepancies ) {
+						echo \CoreBlueprint\Core\UI\StateBadge::render( __( 'All clear', 'core-blueprint' ), [ 'variant' => \CoreBlueprint\Core\UI\StateBadge::SUCCESS ] );
+					} else {
+						echo \CoreBlueprint\Core\UI\StateBadge::render( __( 'Review required', 'core-blueprint' ), [ 'variant' => \CoreBlueprint\Core\UI\StateBadge::WARNING ] );
+					}
 					// phpcs:enable WordPress.Security.EscapeOutput.OutputNotEscaped
 					?>
 					<span class="cb-core-muted">

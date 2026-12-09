@@ -3368,5 +3368,8 @@ Voer je WordPress-wachtwoord opnieuw in om door te gaan.',
     'KPIs' => 'KPI\'s',
     'Metric' => 'Metriek',
     'Paragraph' => 'Alinea',
+    'Permissions: privileged inventory discrepancy' => 'Permissies: afwijking in inventaris van geprivilegieerde accounts',
+    'Permissions: privileged inventory incomplete' => 'Permissies: inventaris van geprivilegieerde accounts onvolledig',
+    'Privileged identities missing from the WordPress user query: %d' => 'Geprivilegieerde accounts die ontbreken in de WordPress-gebruikersquery: %d',
   ),
 );
